@@ -3,6 +3,7 @@
 namespace App\Modules\AcademicIntegration;
 
 use App\Models\User;
+use App\Modules\InstitutionalAccess\AccountAccessLock;
 use App\Modules\InstitutionalAccess\Institution;
 use App\Modules\InstitutionalAccess\TeacherLink;
 use Illuminate\Support\Facades\DB;
@@ -47,7 +48,11 @@ final class AcademicIntegration
 
         $roster = $this->client->roster($assignment);
 
-        return DB::transaction(function () use ($user, $link, $assignment, $key, $roster): array {
+        $result = DB::transaction(function () use ($user, $link, $assignment, $key, $roster): array {
+            if (DB::connection()->getDriverName() === 'pgsql') {
+                DB::statement('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+            }
+            AccountAccessLock::acquire(DB::connection(), $user->id);
             $this->assertCurrentLink($link, $this->link($user, lock: true));
             $existing = $this->existingSnapshot($link, $assignment, $key);
             if ($existing) {
@@ -76,10 +81,17 @@ final class AcademicIntegration
 
             return [$snapshot, true];
         }, 3);
+
+        $this->assertCurrentLink($link, $this->link($user));
+
+        return $result;
     }
 
     private function link(User $user, bool $lock = false): TeacherLink
     {
+        if (! User::query()->whereKey($user->id)->first()?->hasInstitutionalAccess()) {
+            throw new CuadernoFailure('institutional_access_required', 403);
+        }
         $code = config('cuaderno.institution_code');
         if (! is_string($code) || $code === '') {
             throw new CuadernoFailure('cuaderno_unconfigured', 503);

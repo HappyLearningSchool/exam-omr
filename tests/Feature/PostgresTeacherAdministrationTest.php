@@ -76,7 +76,7 @@ final class PostgresTeacherAdministrationTest extends TestCase
             $institution = $db->table('institutions')->insertGetId([
                 'code' => 'teacher_acl_fixture', 'name' => 'Fixture',
             ]);
-            [$operator, $ordinary, $target, $failed] = User::factory()->count(4)->create()->all();
+            [$operator, $ordinary, $target, $failed] = User::factory()->institutional()->count(4)->create()->all();
             $db->table('institutional_permission_grants')->insert([
                 'institution_id' => $institution, 'user_id' => $operator->id,
                 'permission' => 'teacher-links.manage', 'approval_reference' => 'fixture', 'granted_at' => now(),
@@ -234,13 +234,13 @@ final class PostgresTeacherAdministrationTest extends TestCase
             $db->statement('SET LOCAL ROLE exam_omr_runtime');
             $this->assertRuntimeInsertBehavior($db, $schema, includeExtraColumn: true);
             $this->artisan('exam-omr:create-user', [
-                'email' => 'cli-runtime@example.test',
+                'email' => 'cli-runtime@happylearningschool.net',
                 'name' => 'CLI Runtime',
             ])
                 ->expectsQuestion('Contraseña', 'secure-local-password')
                 ->expectsQuestion('Repite la contraseña', 'secure-local-password')
                 ->assertSuccessful();
-            $createdByCli = $db->table('users')->where('email', 'cli-runtime@example.test')->first();
+            $createdByCli = $db->table('users')->where('email', 'cli-runtime@happylearningschool.net')->first();
             $this->assertNotNull($createdByCli);
             $this->assertTrue(Hash::check('secure-local-password', $createdByCli->password));
             $this->assertNull($createdByCli->remember_token);

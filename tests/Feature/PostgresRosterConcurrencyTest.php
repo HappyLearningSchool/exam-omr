@@ -25,7 +25,7 @@ final class PostgresRosterConcurrencyTest extends TestCase
         $barrier = sys_get_temp_dir().DIRECTORY_SEPARATOR.$schema;
         try {
             $institution = Institution::create(['code' => 'audit', 'name' => 'Fixture']);
-            $user = User::factory()->create();
+            $user = User::factory()->institutional()->create();
             $link = TeacherLink::create([
                 'institution_id' => $institution->id, 'user_id' => $user->id,
                 'external_teacher_id' => '7', 'verified_at' => now(),
@@ -53,6 +53,7 @@ final class PostgresRosterConcurrencyTest extends TestCase
                 $this->assertSame('00042', $snapshot->entries->sole()->enrollment_no);
             }
             $this->assertPostgresConstraints(RosterSnapshot::with('entries')->firstOrFail());
+            $this->assertRestrictedRuntimeRaces($user, $schema, $barrier);
             $this->assertRevocationWins($user, $link, $schema, $barrier);
         } finally {
             File::deleteDirectory($barrier);
@@ -78,6 +79,100 @@ final class PostgresRosterConcurrencyTest extends TestCase
         } catch (QueryException $exception) {
             $this->assertSame($expected, $exception->errorInfo[0]);
         }
+    }
+
+    private function assertRestrictedRuntimeRaces(User $user, string $schema, string $barrier): void
+    {
+        $role = $schema.'_runtime';
+        DB::unprepared("
+            CREATE ROLE \"$role\" NOLOGIN;
+            GRANT USAGE ON SCHEMA \"$schema\" TO \"$role\";
+            GRANT SELECT ON users, institutions, teacher_links, roster_snapshots, roster_snapshot_entries TO \"$role\";
+            GRANT INSERT ON roster_snapshots, roster_snapshot_entries TO \"$role\";
+            GRANT USAGE ON SEQUENCE roster_snapshots_id_seq, roster_snapshot_entries_id_seq TO \"$role\";
+            GRANT EXECUTE ON FUNCTION lock_active_teacher_link(bigint, bigint) TO \"$role\";
+        ");
+        try {
+            $this->assertFalse(DB::scalar('select has_any_column_privilege(?, ?, ?)', [$role, "$schema.users", 'UPDATE']));
+            $this->assertAccountTransitionWins($user, $schema, $barrier, false);
+            $this->assertAccountTransitionWins($user, $schema, $barrier, true);
+            $this->assertAccountTransitionWins($user, $schema, $barrier, true, failAudit: true);
+        } finally {
+            DB::unprepared("DROP OWNED BY \"$role\"; DROP ROLE \"$role\"");
+        }
+    }
+
+    private function assertAccountTransitionWins(User $user, string $schema, string $barrier, bool $readOnly, bool $failAudit = false): void
+    {
+        File::delete([$barrier.DIRECTORY_SEPARATOR.'a', $barrier.DIRECTORY_SEPARATOR.'b']);
+        $worker = $this->worker($user, $readOnly ? 'during-suspension-read' : 'during-account-revocation', $schema, $barrier, 'a', restricted: true);
+        $custodian = new Process([PHP_BINARY, base_path('tests/Support/pgsql-account-bootstrap.php'), (string) $user->id, $schema,
+            'REPEATABLE READ', $readOnly ? 'suspend' : 'revoke', 'audit'], base_path(), ['APP_ENV' => 'testing'], timeout: 20);
+        $gate = random_int(1, PHP_INT_MAX);
+        $audits = DB::table('institutional_account_audits')->count();
+        DB::unprepared("
+            CREATE FUNCTION fixture_audit_gate() RETURNS trigger LANGUAGE plpgsql AS \$gate\$
+            BEGIN
+                PERFORM pg_advisory_xact_lock($gate);
+                ".($failAudit ? "RAISE EXCEPTION 'fixture audit failure';" : '').'
+                RETURN NEW;
+            END;
+            $gate$;
+            CREATE TRIGGER fixture_audit_gate BEFORE INSERT ON institutional_account_audits
+            FOR EACH ROW EXECUTE FUNCTION fixture_audit_gate();
+        ');
+        DB::selectOne('select pg_advisory_lock(?)', [$gate]);
+        try {
+            $worker->start();
+            $marker = $barrier.DIRECTORY_SEPARATOR.'a';
+            $deadline = microtime(true) + 10;
+            while (! is_file($marker) && $worker->isRunning() && microtime(true) < $deadline) {
+                usleep(20_000);
+                clearstatcache(true, $marker);
+            }
+            $this->assertFileExists($marker);
+            $custodian->start();
+            $this->assertAdvisoryWait($schema, '%insert%institutional_account_audits%', $custodian);
+            if (! $readOnly) {
+                touch($barrier.DIRECTORY_SEPARATOR.'b');
+                $this->assertAdvisoryWait($schema, '%pg_advisory_xact_lock%', $worker);
+            }
+            $this->assertTrue(DB::scalar('select pg_advisory_unlock(?)', [$gate]));
+            $this->assertSame($failAudit ? 1 : 0, $custodian->wait(), $custodian->getOutput());
+            touch($barrier.DIRECTORY_SEPARATOR.'b');
+            $result = $this->workerResult($worker);
+            if ($failAudit) {
+                $this->assertSame(200, $result['status']);
+            } else {
+                $this->assertSame(['status' => 403, 'payload' => ['error' => 'institutional_access_required']], $result);
+            }
+            $this->assertSame($failAudit ? 'active' : ($readOnly ? 'suspended' : 'revoked'), $user->fresh()->access_status);
+            $this->assertDatabaseCount('institutional_account_audits', $audits + ($failAudit ? 0 : 1));
+            $this->assertDatabaseCount('roster_snapshots', 3);
+            $this->assertDatabaseCount('roster_snapshot_entries', 3);
+        } finally {
+            $custodian->stop();
+            $worker->stop();
+            DB::selectOne('select pg_advisory_unlock(?)', [$gate]);
+            DB::unprepared('DROP TRIGGER fixture_audit_gate ON institutional_account_audits; DROP FUNCTION fixture_audit_gate();');
+            DB::table('users')->where('id', $user->id)->update(['access_status' => 'active']);
+        }
+    }
+
+    private function assertAdvisoryWait(string $schema, string $queryPattern, Process $process): void
+    {
+        $deadline = microtime(true) + 8;
+        do {
+            $waiting = (int) DB::scalar(
+                "select count(*) from pg_stat_activity where application_name = ? and wait_event = 'advisory' and query like ?",
+                [$schema, $queryPattern],
+            );
+            if ($waiting === 1) {
+                break;
+            }
+            usleep(20_000);
+        } while ($process->isRunning() && microtime(true) < $deadline);
+        $this->assertSame(1, $waiting, $process->getErrorOutput());
     }
 
     private function assertRevocationWins(User $user, TeacherLink $link, string $schema, string $barrier): void
@@ -135,12 +230,12 @@ final class PostgresRosterConcurrencyTest extends TestCase
         }
     }
 
-    private function worker(User $user, string $key, string $schema, string $barrier, string $worker): Process
+    private function worker(User $user, string $key, string $schema, string $barrier, string $worker, bool $restricted = false): Process
     {
         return new Process([
             PHP_BINARY, base_path('tests/Support/pgsql-roster-request.php'), (string) $user->id,
             $key, $barrier, $worker,
-        ], base_path(), ['APP_ENV' => 'testing', 'OMR_PG_AUDIT_SCHEMA' => $schema], timeout: 20);
+        ], base_path(), ['APP_ENV' => 'testing', 'OMR_PG_AUDIT_SCHEMA' => $schema, 'OMR_PG_AUDIT_RUNTIME' => $restricted ? '1' : '0'], timeout: 20);
     }
 
     private function workerResult(Process $process): array

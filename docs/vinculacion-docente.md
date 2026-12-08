@@ -5,21 +5,33 @@ En `colegio_principal`, la autoridad institucional designa al Administrador inst
 ## Inicialización del primer administrador
 
 1. La autoridad institucional documenta la designación con el ID de la cuenta local existente, la institución, el permiso, el aprobador y una referencia al acto de autorización. Si falta la cuenta, debe provisionarse mediante el procedimiento normal de cuentas y verificarse antes de conceder el permiso.
-2. El custodio autorizado de PostgreSQL ejecuta las migraciones en el entorno expresamente autorizado y comprueba la institución `colegio_principal`. Si falta, la registra con el código y el nombre oficial conforme al README.
-3. Un custodio de base de datos distinto de la cuenta beneficiaria verifica la designación y registra su referencia. La concesión se crea mediante el acceso privilegiado de mantenimiento, fuera del comando de vínculos. Confirma que la sentencia devuelve exactamente una fila y conserva el cambio en el registro administrativo de la base.
+2. Antes de operar, comprueba la migración de acceso, las ACL efectivas y la existencia de `colegio_principal`. Si falta una cuenta o la institución, detén el bootstrap hasta contar con la autorización y los datos oficiales. El alta local normal deja la cuenta pendiente y exige un correo del dominio `happylearningschool.net`. Las cuentas existentes también quedan pendientes al migrar. Antes de activar una cuenta existente debe tener el correo almacenado en forma normalizada y carecer de tokens de «recordarme» heredados. Cualquier corrección del correo o invalidación se autoriza por separado.
+3. Un custodio distinto del beneficiario coteja la designación, la identidad, el control del correo y la separación de personas. La identidad PostgreSQL de custodia restringe quién ejecuta el comando. Las referencias documentan la comprobación institucional y no son una verificación automática de personas ni de documentos.
+4. Desde una terminal privada de custodia local, con la conexión de mantenimiento de PostgreSQL y la institución configurada, ejecuta:
 
-Ejemplo de concesión en `psql`. Establece las variables `operator_id` y `approval_reference` con los valores del acto aprobado.
-
-```sql
-INSERT INTO institutional_permission_grants
-    (institution_id, user_id, permission, approval_reference, granted_at)
-SELECT i.id, u.id, 'teacher-links.manage', :'approval_reference', CURRENT_TIMESTAMP
-FROM institutions i
-JOIN users u ON u.id = :'operator_id'::bigint
-WHERE i.code = 'colegio_principal'
-  AND length(trim(:'approval_reference')) BETWEEN 1 AND 200
-RETURNING institution_id, user_id, permission;
+```powershell
+php artisan exam-omr:authorize-account ID_USUARIO_LOCAL bootstrap-admin
 ```
+
+Registra las referencias del aprobador, del custodio independiente y del acto de autorización con verificación de identidad, además del motivo. El comando exige una cuenta elegible, impide repetir la primera concesión y registra en una sola transacción la activación, la concesión y el evento en `institutional_account_audits`. Un fallo revierte los cambios. Antes de reintentar, comprueba el incidente y el resultado sin alterar la evidencia. Verifica después la cuenta activa, la concesión en la institución correcta y su evento sin mostrar hashes ni credenciales.
+
+La primera concesión se identifica con `is_initial`. Una restricción de base de datos reserva ese marcador para `teacher-links.manage`. Un índice único parcial en la institución impide una segunda concesión inicial, incluso si pertenece a otra cuenta o la primera fue revocada. Las concesiones ordinarias quedan fuera del índice. El comando admite explícitamente `READ COMMITTED` y `REPEATABLE READ` para bootstrap. Cuando la vista de una transacción no incluye una concesión simultánea, PostgreSQL comprueba igualmente la unicidad y el comando devuelve un fallo sin activar la segunda cuenta ni escribir otro evento.
+
+Para decisiones posteriores sobre una cuenta, el custodio usa el mismo comando con `activate`, `suspend` o `revoke` y evidencia de la autorización correspondiente. Solo se activa a docentes y administradores cuya identidad y función haya confirmado el colegio. Revocar conserva la cuenta y su historial, elimina sesiones persistidas y retira el permiso de administración docente vigente. Una cuenta suspendida no puede iniciar sesión ni administrar vínculos mientras dure la suspensión. El permiso inicial del administrador se limita a `teacher-links.manage`. CuadernoNota mantiene su función académica de solo lectura.
+
+### Concurrencia y recuperación
+
+Los estados admitidos por la base son `pending`, `active`, `suspended` y `revoked`. La restricción se incorpora en la migración de acceso porque todavía no se ha ejecutado en desarrollo. Las cuentas preexistentes empiezan en `pending`.
+
+Laravel vuelve a leer la cuenta y el vínculo tras consultar CuadernoNota y antes de devolver el resultado. Para persistir un snapshot, establece `READ COMMITTED`, toma el bloqueo transaccional por cuenta, vuelve a comprobar el estado y toma el bloqueo del vínculo. Las transiciones ordinarias de cuenta también establecen `READ COMMITTED` y siguen el orden institución, bloqueo por cuenta, fila de usuario y concesión. Esto permite que la operación que esperaba el bloqueo lea el estado confirmado por la anterior. El bloqueo coordina la autorización con la escritura y no es una restricción de unicidad. Si el cambio de estado se confirma primero, la operación se rechaza. Si el snapshot confirma primero, queda en el historial. Una revocación no puede retirar datos que el servidor ya envió.
+
+La migración admite reversión ordinaria solo si todas las cuentas siguen pendientes y no hay concesiones ni auditorías. En PostgreSQL comprueba estas condiciones bajo bloqueo antes de eliminar objetos. Ante un rechazo, conserva el esquema y la evidencia. La recuperación posterior a una concesión requiere intervención custodial y respaldo verificado de estados, concesiones y auditorías. Usa una corrección hacia delante o un procedimiento de restauración aprobado que preserve las tres fuentes de evidencia.
+
+Al crear la auditoría, la migración elimina de la tabla y su secuencia los permisos de terceros que se hayan copiado de las ACL por defecto, incluidos `PUBLIC` y roles intermediarios. En PostgreSQL 16, `pg_has_role(..., 'SET')` comprueba si se puede asumir un rol y `pg_has_role(..., 'USAGE')` comprueba si sus privilegios están disponibles por herencia. Para la autoridad de conceder membresías, la migración busca las filas de `pg_auth_members` con `ADMIN OPTION` cuyo titular sea accesible por herencia desde un rol alcanzable. PostgreSQL puede usar a ese titular como otorgante aunque no admita asumirlo con `SET ROLE`. El recorrido vuelve a evaluar cada rol que podría habilitarse mediante una nueva concesión.
+
+Para cada rol alcanzable, PostgreSQL calcula los derechos efectivos de tabla, columna y secuencia. La migración aborta si encuentra escritura, acceso a un propietario o una identidad con `CREATEROLE` o `SUPERUSER`. El mensaje identifica el rol de origen y el rol alcanzable que motivaron el rechazo. La evaluación se realiza con las membresías y ACL existentes al migrar. No cambia las membresías ni las ACL por defecto del clúster. Antes de operar, vuelve a comprobar los permisos y las rutas de membresía. Un cambio posterior puede invalidar esa comprobación.
+
+Las pruebas ejecutan el comando custodial y las solicitudes académicas en procesos independientes. Un bloqueo de ensayo detiene al custodio en la inserción de su evento, permite observar la espera de un snapshot y comprueba que la cuenta y su auditoría se confirman juntas. Otra prueba induce un fallo al eliminar sesiones tras modificar el estado y la concesión, y comprueba desde otra conexión que se preservan cuenta, sesiones, concesión y auditoría.
 
 Las credenciales de mantenimiento deben quedar bajo custodia. Revocar un permiso se hace con `revoked_at` mediante un cambio de mantenimiento autorizado sobre la misma fila de concesión. La autorización del comando se comprueba y bloquea dentro de la transacción mediante el procedimiento PostgreSQL descrito en la [guía de privilegios](privilegios-postgresql.md). El runtime puede leer los vínculos pero la escritura del vínculo y su auditoría corresponde al rol CLI `exam_omr_admin`.
 

@@ -78,7 +78,7 @@ final class AcademicIntegrationTest extends TestCase
     {
         foreach ([4, 5] as $cost) {
             $hash = password_hash('fixture-password', PASSWORD_BCRYPT, ['cost' => $cost]);
-            $user = User::factory()->create();
+            $user = User::factory()->institutional()->create();
             DB::table('users')->where('id', $user->id)->update(['password' => $hash]);
 
             $this->postJson('/login', ['email' => $user->email, 'password' => 'fixture-password'])->assertNoContent();
@@ -90,9 +90,9 @@ final class AcademicIntegrationTest extends TestCase
         }
     }
 
-    public function test_local_account_provisioning_creates_a_usable_password_without_academic_access(): void
+    public function test_local_account_provisioning_requires_institutional_activation(): void
     {
-        $email = 'provisioned@example.test';
+        $email = 'provisioned@happylearningschool.net';
         $password = 'synthetic-password';
 
         $this->artisan('exam-omr:create-user', ['email' => $email, 'name' => 'Fixture'])
@@ -100,15 +100,15 @@ final class AcademicIntegrationTest extends TestCase
             ->expectsQuestion('Repite la contraseña', $password)
             ->assertSuccessful();
 
-        $this->postJson('/login', ['email' => $email, 'password' => $password])->assertNoContent();
-        $this->getJson('/academic/assignments')->assertForbidden();
+        $this->postJson('/login', ['email' => $email, 'password' => $password])->assertUnprocessable();
+        $this->getJson('/academic/assignments')->assertUnauthorized();
         Http::assertNothingSent();
     }
 
     public function test_missing_revoked_or_foreign_link_cannot_contact_cuaderno(): void
     {
         Http::fake([]);
-        $this->actingAs(User::factory()->create())->getJson('/academic/assignments')
+        $this->actingAs(User::factory()->institutional()->create())->getJson('/academic/assignments')
             ->assertForbidden()->assertJsonPath('error', 'teacher_link_required');
         $user = $this->teacher();
         config()->set('cuaderno.institution_code', 'another');
@@ -123,13 +123,13 @@ final class AcademicIntegrationTest extends TestCase
     {
         $this->mock(TeacherAdminConnection::class)->shouldReceive('open')->andReturn(DB::connection());
         $institution = Institution::create(['code' => 'test', 'name' => 'Fixture']);
-        $operator = User::factory()->create();
+        $operator = User::factory()->institutional()->create();
         DB::table('institutional_permission_grants')->insert([
             'institution_id' => $institution->id, 'user_id' => $operator->id, 'permission' => 'teacher-links.manage',
             'approval_reference' => 'APPROVAL-FIXTURE', 'granted_at' => now(),
         ]);
-        $first = User::factory()->create();
-        $second = User::factory()->create();
+        $first = User::factory()->institutional()->create();
+        $second = User::factory()->institutional()->create();
         $command = fn (User $account, bool $revoke = false) => $this->artisan('cuaderno:link-teacher', [
             'operator_id' => $operator->id, 'user_id' => $account->id, 'teacher_id' => '7', '--revoke' => $revoke,
         ])->expectsQuestion('Contraseña del operador', 'password')
@@ -159,8 +159,8 @@ final class AcademicIntegrationTest extends TestCase
     {
         $institution = Institution::create(['code' => 'test', 'name' => 'Fixture']);
         $foreign = Institution::create(['code' => 'foreign', 'name' => 'Fixture']);
-        $target = User::factory()->create();
-        $operator = User::factory()->create();
+        $target = User::factory()->institutional()->create();
+        $operator = User::factory()->institutional()->create();
         $service = app(TeacherLinkAdministration::class);
         $evidence = ['official_record_reference' => 'REG', 'school_confirmation_reference' => 'CONF', 'reason' => 'Motivo'];
         $existing = TeacherLink::create([
@@ -193,8 +193,8 @@ final class AcademicIntegrationTest extends TestCase
     public function test_missing_evidence_and_audit_failure_prevent_link_persistence(): void
     {
         $institution = Institution::create(['code' => 'test', 'name' => 'Fixture']);
-        $target = User::factory()->create();
-        $operator = User::factory()->create();
+        $target = User::factory()->institutional()->create();
+        $operator = User::factory()->institutional()->create();
         $db = DB::connection();
         $db->table('institutional_permission_grants')->insert([
             'institution_id' => $institution->id, 'user_id' => $operator->id, 'permission' => 'teacher-links.manage',
@@ -300,7 +300,7 @@ final class AcademicIntegrationTest extends TestCase
     public function test_same_external_identifiers_and_key_do_not_cross_institutions(): void
     {
         $first = $this->teacher();
-        $second = User::factory()->create();
+        $second = User::factory()->institutional()->create();
         $other = Institution::create(['code' => 'other', 'name' => 'Other fixture']);
         $secondLink = TeacherLink::create([
             'user_id' => $second->id, 'institution_id' => $other->id,
@@ -483,7 +483,7 @@ final class AcademicIntegrationTest extends TestCase
 
     private function teacher(): User
     {
-        $user = User::factory()->create();
+        $user = User::factory()->institutional()->create();
         $institution = Institution::create(['code' => 'test', 'name' => 'Fixture']);
         TeacherLink::create([
             'user_id' => $user->id, 'institution_id' => $institution->id,

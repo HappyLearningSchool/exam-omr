@@ -43,7 +43,7 @@ App\Modules\InstitutionalAccess\Institution::create([
 ]);
 ```
 
-En la terminal, usa los datos verificados de la cuenta y el docente. El primer comando solicita la contraseña de forma interactiva.
+En la terminal, usa los datos verificados de la cuenta y el docente. El primer comando solicita la contraseña de forma interactiva, exige un correo de `happylearningschool.net` y deja la cuenta pendiente. Antes de crear un vínculo, sigue el procedimiento institucional para autorizar la cuenta y, si corresponde, designar al primer administrador.
 
 ```powershell
 php artisan exam-omr:create-user "<correo>" "<nombre>"
