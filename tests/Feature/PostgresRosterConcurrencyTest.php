@@ -94,7 +94,7 @@ final class PostgresRosterConcurrencyTest extends TestCase
                     // Read a fresh activity snapshot inside the revocation transaction.
                     DB::statement('select pg_stat_clear_snapshot()');
                     $blocked = (int) DB::scalar(
-                        "select count(*) from pg_stat_activity where application_name = ? and wait_event_type = 'Lock' and query like '%teacher_links%for update%'",
+                        "select count(*) from pg_stat_activity where application_name = ? and wait_event_type = 'Lock' and query like '%lock_active_teacher_link%'",
                         [$schema],
                     );
                     if ($blocked > 0) {

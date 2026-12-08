@@ -9,3 +9,4 @@
 /.github export-ignore
 CHANGELOG.md export-ignore
 .styleci.yml export-ignore
+scripts/docker-laravel.sh text eol=lf

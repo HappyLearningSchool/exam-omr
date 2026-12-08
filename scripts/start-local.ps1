@@ -2,6 +2,7 @@
 param(
     [ValidateRange(1024, 65535)]
     [int] $Port = 8000,
+    [string] $AdminCredentialPath,
     [switch] $Check
 )
 
@@ -12,6 +13,19 @@ $privateDir = Join-Path $env:LOCALAPPDATA 'exam-omr-docker'
 $keyDir = Join-Path $privateDir 'laravel'
 $keyPath = Join-Path $keyDir 'app-key'
 $passwordPath = Join-Path $privateDir 'runtime-password'
+$localAdminPath = Join-Path $keyDir 'teacher-admin-password'
+if (Test-Path -LiteralPath $localAdminPath -PathType Leaf) {
+    throw 'Inicia Laravel web desde la cuenta Windows dedicada, sin la credencial docente administrativa.'
+}
+if ($AdminCredentialPath) {
+    try {
+        $probe = [IO.File]::OpenRead($AdminCredentialPath)
+        $probe.Dispose()
+        throw 'La cuenta web puede leer el archivo administrativo. Corrige sus permisos antes de iniciar.'
+    } catch [UnauthorizedAccessException] {
+        # The requested credential is inaccessible from this Windows identity.
+    }
+}
 $cachePath = Join-Path $project 'bootstrap/cache/config.php'
 if ($env:APP_CONFIG_CACHE) {
     $cachePath = [IO.Path]::GetFullPath($env:APP_CONFIG_CACHE, $project)
@@ -21,6 +35,9 @@ if ((Test-Path -LiteralPath $cachePath) -or (Test-Path -LiteralPath (Join-Path $
 }
 if (-not (Test-Path -LiteralPath $passwordPath -PathType Leaf)) {
     throw 'Falta el archivo privado de la contraseña del runtime PostgreSQL.'
+}
+if ($AdminCredentialPath -and -not (Test-Path -LiteralPath $keyPath -PathType Leaf)) {
+    throw 'Provisiona la clave Laravel existente en esta cuenta antes de iniciar el modo web aislado.'
 }
 
 $null = New-Item -ItemType Directory -Path $keyDir -Force
@@ -70,7 +87,25 @@ if ($key -cnotmatch '^base64:[A-Za-z0-9+/]{43}=$' -or [Convert]::FromBase64Strin
 $password = [IO.File]::ReadAllText($passwordPath).Trim()
 if (-not $password) { throw 'La contraseña privada del runtime PostgreSQL está vacía.' }
 
+$storagePath = Join-Path $keyDir 'web-storage'
+$webCachePath = Join-Path $storagePath 'bootstrap-cache'
+foreach ($path in @('app/private', 'app/public', 'framework/cache/data', 'framework/sessions',
+        'framework/testing', 'framework/views', 'logs', 'bootstrap-cache')) {
+    $null = New-Item -ItemType Directory -Path (Join-Path $storagePath $path) -Force
+}
+if (Test-Path -LiteralPath (Join-Path $webCachePath 'config.php')) {
+    throw 'Existe una caché privada de configuración web. Retírala antes de iniciar.'
+}
+
 $settings = @{
+    OMR_TEACHER_ADMIN_PASSWORD = $null
+    DB_MIGRATION_PASSWORD = $null
+    LARAVEL_STORAGE_PATH = $storagePath
+    APP_CONFIG_CACHE = Join-Path $webCachePath 'config.php'
+    APP_PACKAGES_CACHE = Join-Path $webCachePath 'packages.php'
+    APP_SERVICES_CACHE = Join-Path $webCachePath 'services.php'
+    APP_EVENTS_CACHE = Join-Path $webCachePath 'events.php'
+    APP_ROUTES_CACHE = Join-Path $webCachePath 'routes.php'
     APP_KEY = $key
     DB_CONNECTION = 'pgsql'
     DB_HOST = '127.0.0.1'
@@ -85,7 +120,11 @@ Push-Location -LiteralPath $project
 try {
     foreach ($name in $settings.Keys) {
         $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
-        [Environment]::SetEnvironmentVariable($name, $settings[$name], 'Process')
+        if ($null -eq $settings[$name]) {
+            Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+        } else {
+            [Environment]::SetEnvironmentVariable($name, $settings[$name], 'Process')
+        }
     }
     if ($Check) {
         @'
@@ -96,9 +135,10 @@ try {
     $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
     $key = config('app.key');
     $configured = is_string($key) && hash_equals((string) getenv('APP_KEY'), $key);
+    $adminAbsent = getenv('OMR_TEACHER_ADMIN_PASSWORD') === false;
     $db = app('db')->connection()->selectOne('select current_database() as database, current_user as role');
-    echo json_encode(['key_loaded' => $configured, 'config_cached' => $app->configurationIsCached(), 'database' => $db]), PHP_EOL;
-    exit($configured && ! $app->configurationIsCached() && $db->database === 'exam_omr' && $db->role === 'exam_omr_runtime' ? 0 : 1);
+    echo json_encode(['key_loaded' => $configured, 'config_cached' => $app->configurationIsCached(), 'database' => $db, 'admin_secret_absent' => $adminAbsent]), PHP_EOL;
+    exit($configured && $adminAbsent && ! $app->configurationIsCached() && $db->database === 'exam_omr' && $db->role === 'exam_omr_runtime' ? 0 : 1);
 } catch (Throwable) {
     fwrite(STDERR, "No se pudo comprobar el arranque local.\n");
     exit(1);
@@ -110,7 +150,11 @@ try {
     if ($LASTEXITCODE) { throw "Laravel terminó con código $LASTEXITCODE." }
 } finally {
     foreach ($name in $previous.Keys) {
-        [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')
+        if ($null -eq $previous[$name]) {
+            Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+        } else {
+            [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')
+        }
     }
     Pop-Location
 }

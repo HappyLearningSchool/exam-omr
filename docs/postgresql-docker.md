@@ -36,6 +36,8 @@ Usa `stop postgres` cuando quieras detener el servicio. `--env-file NUL` evita q
 
 ## Roles y esquema
 
+Laravel puede ejecutarse con los servicios separados de la [guía de aislamiento Docker](laravel-docker.md). Esos servicios reutilizan la red existente y permiten operar web y CLI sin arrancar PostgreSQL desde sus definiciones.
+
 Compose inicializa únicamente el custodio de PostgreSQL `exam_omr`. Los cambios de roles, propiedad y permisos son operaciones explícitas del custodio. Para abrir la consola PostgreSQL del contenedor:
 
 ```powershell
@@ -48,6 +50,8 @@ docker compose --env-file NUL exec postgres psql -h 127.0.0.1 -U exam_omr -W -d 
 4. Conserva el `.env` existente. Para el proceso Laravel, proporciona `DB_CONNECTION=pgsql`, `DB_HOST=127.0.0.1`, `DB_PORT=5432`, `DB_DATABASE=exam_omr`, `DB_USERNAME=exam_omr_runtime` y su contraseña por el entorno privado. Deja `DB_URL` vacío y usa configuración sin caché de una sesión anterior. Comprueba que Laravel se conecta como runtime a la instancia del contenedor. Verifica el esquema con el migrador y repite las comprobaciones de la guía antes de cualquier concesión institucional.
 
 Para arrancar Laravel en Windows, usa PowerShell 7 y ejecuta el lanzador desde la raíz del repositorio. El lanzador lee `%LOCALAPPDATA%\exam-omr-docker\runtime-password` y configura la conexión de ejecución `exam_omr_runtime` en el entorno de Laravel.
+
+Si la cuenta actual custodia la credencial de vínculos docentes, el lanzador rechaza iniciar web con ella. Usa el [procedimiento de aislamiento Windows](aislamiento-windows.md) para preparar la cuenta web y verificar que no puede leer el secreto CLI.
 
 ```powershell
 .\scripts\start-local.ps1 -Check
@@ -76,4 +80,9 @@ docker compose --env-file NUL exec postgres createdb -h 127.0.0.1 -U exam_omr -W
 docker compose --env-file NUL exec postgres pg_restore -h 127.0.0.1 -U exam_omr_migrator -W -d exam_omr_restore --no-owner --no-acl --exit-on-error --single-transaction /tmp/exam-omr-restore.dump
 ```
 
-Para el traslado inicial a Docker, usa la misma restauración con destino `exam_omr` únicamente después de confirmar que es el contenedor correcto y que su esquema está vacío. Luego revisa los permisos del runtime y compara esquema, historial de migraciones y conteos con el origen antes de dar por finalizado el traslado.
+Para el traslado inicial a Docker, usa la misma restauración con destino `exam_omr` únicamente después de confirmar que es el contenedor correcto y que su esquema está vacío. Mantén web, CLI y otros clientes detenidos o sin acceso al destino hasta completar esta secuencia:
+
+1. Verifica los roles con el custodio y prepara el destino. Restaura como migrador para que las funciones y objetos tengan el propietario esperado.
+2. Reaplica los [privilegios base del runtime](privilegios-postgresql.md#permisos-del-runtime-después-de-migrar-o-restaurar) y ejecuta `teacher-admin-privileges.sql`, incluso cuando los roles ya existan. `--no-acl` requiere volver a aplicar las revocaciones explícitas sobre funciones.
+3. Comprueba el propietario de ambas funciones y el `search_path` efectivo. Verifica en el catálogo que ninguna tiene `EXECUTE` para `PUBLIC`, que runtime solo puede ejecutar `lock_active_teacher_link`, que admin solo puede ejecutar `lock_teacher_link_grant` y que ninguno puede actualizar `users.password`.
+4. Compara esquema, historial de migraciones y conteos con el origen y recién entonces habilita los procesos de aplicación.

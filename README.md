@@ -51,7 +51,7 @@ php artisan cuaderno:link-teacher "<id_operador>" "<id_usuario_local>" "<teacher
 php artisan cuaderno:link-teacher "<id_operador>" "<id_usuario_local>" "<teacher_id>" --revoke
 ```
 
-El comando autentica al operador y exige el permiso institucional `teacher-links.manage`. Solicita las referencias del registro oficial de CuadernoNota y la confirmación del colegio, además del motivo. La base reserva la identidad externa incluso después de revocar el vínculo. Consulta el [procedimiento administrativo](docs/vinculacion-docente.md) para inicializar el primer administrador y registrar el primer vínculo.
+Antes de ejecutar el comando de vínculos, carga la credencial de `exam_omr_admin` en una terminal administrativa según el [procedimiento administrativo](docs/vinculacion-docente.md). El comando autentica al operador y exige el permiso institucional `teacher-links.manage`. Solicita las referencias del registro oficial de CuadernoNota y la confirmación del colegio, además del motivo. La base reserva la identidad externa incluso después de revocar el vínculo.
 
 ## Operaciones locales
 

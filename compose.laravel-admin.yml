@@ -1,0 +1,36 @@
+name: exam-omr-teacher-admin
+
+services:
+  teacher-admin:
+    image: ${OMR_LARAVEL_IMAGE_ID:?Use scripts/start-docker-teacher-admin.ps1}
+    pull_policy: never
+    profiles: [administration]
+    entrypoint: ["/bin/sh", "/app/scripts/docker-laravel.sh", "teacher-admin"]
+    command: ["--check"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      APP_ENV: local
+      APP_DEBUG: "false"
+      LOG_CHANNEL: stderr
+      DB_CONNECTION: pgsql
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_DATABASE: exam_omr
+      OMR_TEACHER_ADMIN_PASSWORD_FILE: /run/secrets/teacher_admin_password
+      CUADERNO_INSTITUTION_CODE: colegio_principal
+    secrets:
+      - teacher_admin_password
+    networks: [postgres_existing]
+
+secrets:
+  teacher_admin_password:
+    file: ${OMR_CLI_ADMIN_PASSWORD_FILE:?Set OMR_CLI_ADMIN_PASSWORD_FILE}
+
+networks:
+  postgres_existing:
+    external: true
+    name: exam-omr-dev_default

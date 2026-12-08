@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\User;
+use App\Modules\InstitutionalAccess\TeacherAdminConnection;
 use App\Modules\InstitutionalAccess\TeacherLinkAdministration;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Console\Command;
@@ -12,12 +13,26 @@ use Illuminate\Support\Facades\Validator;
 
 final class LinkTeacher extends Command
 {
-    protected $signature = 'cuaderno:link-teacher {operator_id} {user_id} {teacher_id} {--revoke}';
+    protected $signature = 'cuaderno:link-teacher {operator_id?} {user_id?} {teacher_id?} {--revoke} {--check}';
 
     protected $description = 'Crea o revoca un vínculo docente con autorización y evidencia institucional';
 
-    public function handle(TeacherLinkAdministration $administration): int
+    public function handle(TeacherLinkAdministration $administration, TeacherAdminConnection $connections): int
     {
+        if ($this->option('check')) {
+            try {
+                $db = $connections->open();
+                $identity = $db->selectOne('select current_database() as database, current_user as role');
+                $this->line(json_encode($identity, JSON_THROW_ON_ERROR));
+
+                return self::SUCCESS;
+            } catch (\RuntimeException) {
+                $this->error('La conexión administrativa CLI no está disponible.');
+
+                return self::FAILURE;
+            }
+        }
+
         $ids = Validator::make($this->arguments(), [
             'operator_id' => 'required|integer|min:1',
             'user_id' => 'required|integer|min:1',
@@ -29,7 +44,14 @@ final class LinkTeacher extends Command
             return self::FAILURE;
         }
 
-        $operator = User::find($this->argument('operator_id'));
+        try {
+            $db = $connections->open();
+            $operator = User::on($db->getName())->find($this->argument('operator_id'));
+        } catch (\RuntimeException) {
+            $this->error('La conexión administrativa CLI no está disponible.');
+
+            return self::FAILURE;
+        }
         $password = $this->secret('Contraseña del operador', false);
         if (! $operator || ! is_string($password) || ! Hash::check($password, $operator->password)) {
             $this->error('No se pudo autenticar al operador.');
@@ -44,7 +66,7 @@ final class LinkTeacher extends Command
         ];
 
         try {
-            $recorded = $administration->change($operator, (string) (int) $this->argument('user_id'),
+            $recorded = $administration->change($db, $operator, (string) (int) $this->argument('user_id'),
                 $this->argument('teacher_id'), $evidence, (bool) $this->option('revoke'));
         } catch (AuthorizationException) {
             $this->error('El operador carece de autorización para este vínculo.');

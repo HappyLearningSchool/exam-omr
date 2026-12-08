@@ -21,15 +21,20 @@ WHERE i.code = 'colegio_principal'
 RETURNING institution_id, user_id, permission;
 ```
 
-Las credenciales de mantenimiento deben quedar bajo custodia. En un despliegue, separa el propietario del esquema del rol de ejecución de Laravel. La tabla de concesiones solo requiere lectura y, para el bloqueo de fila PostgreSQL, privilegio `UPDATE` limitado a la columna `id`. Concede a Laravel inserción en la auditoría y uso de su secuencia. Reserva la actualización, el borrado y la administración de ambas tablas al custodio. Revocar un permiso se hace con `revoked_at` mediante un cambio de mantenimiento autorizado, sobre la misma fila de concesión. La autorización del comando se comprueba dentro de la transacción.
+Las credenciales de mantenimiento deben quedar bajo custodia. Revocar un permiso se hace con `revoked_at` mediante un cambio de mantenimiento autorizado sobre la misma fila de concesión. La autorización del comando se comprueba y bloquea dentro de la transacción mediante el procedimiento PostgreSQL descrito en la [guía de privilegios](privilegios-postgresql.md). El runtime puede leer los vínculos pero la escritura del vínculo y su auditoría corresponde al rol CLI `exam_omr_admin`.
 
 ## Registrar o revocar un vínculo
 
 El administrador consulta el registro oficial de CuadernoNota para obtener el `teacher_id` y coteja con el colegio que el ID de usuario local corresponde a esa persona. Guarda únicamente referencias opacas a ambas evidencias y un motivo sin datos personales innecesarios. El comando registra esas referencias y el operador. La comprobación de la fuente es un paso humano institucional.
 
+Ejecuta el comando desde la cuenta Windows operativa dedicada. Completa primero el [aislamiento Windows](aislamiento-windows.md). El lanzador lee el archivo privado, inyecta la contraseña de PostgreSQL en el proceso CLI y comprueba la ACL. El comando seguirá solicitando la contraseña de la cuenta Laravel del operador.
+
 ```powershell
-php artisan cuaderno:link-teacher <id_operador> <id_usuario_local> <teacher_id>
-php artisan cuaderno:link-teacher <id_operador> <id_usuario_local> <teacher_id> --revoke
+.\scripts\start-teacher-admin.ps1 -Check
+.\scripts\start-teacher-admin.ps1 -OperatorId ID_OPERADOR -UserId ID_USUARIO_LOCAL -TeacherId TEACHER_ID
+# Para revocar, añade -Revoke.
 ```
+
+El conector lee el secreto solo desde el proceso CLI y comprueba que PostgreSQL autenticó al rol esperado. El lanzador web elimina la variable de su entorno. En un entorno compartido, ejecuta web y CLI con cuentas del sistema distintas y da acceso al archivo solo a la cuenta operativa autorizada. Compartir una cuenta del sistema no aísla archivos privados frente a ejecución arbitraria bajo esa misma cuenta.
 
 Cada cambio exitoso agrega un evento con el vínculo, operador, usuario afectado, institución, `teacher_id`, acción, referencias, motivo y fecha. El cambio y su evento se confirman juntos. La revocación conserva el vínculo, sus eventos y sus fotografías anteriores. Si se necesita volver a habilitar una identidad revocada, se requiere un procedimiento específico con nueva evidencia y auditoría. El comando actual rechaza la reutilización.
