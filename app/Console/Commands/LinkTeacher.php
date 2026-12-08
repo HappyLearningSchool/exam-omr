@@ -53,7 +53,7 @@ final class LinkTeacher extends Command
             return self::FAILURE;
         }
         $password = $this->secret('Contraseña del operador', false);
-        if (! $operator || ! is_string($password) || ! Hash::check($password, $operator->password)) {
+        if (! $operator?->hasInstitutionalAccess() || ! is_string($password) || ! Hash::check($password, $operator->password)) {
             $this->error('No se pudo autenticar al operador.');
 
             return self::FAILURE;

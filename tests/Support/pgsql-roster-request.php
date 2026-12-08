@@ -71,8 +71,12 @@ try {
     PostgresAuditSchema::configure(getenv('OMR_PG_AUDIT_URL'), $schema);
     PostgresAuditSchema::verify($schema);
     DB::selectOne("select set_config('application_name', ?, false)", [$schema]);
+    if (getenv('OMR_PG_AUDIT_RUNTIME') === '1') {
+        DB::statement('SET ROLE "'.$schema.'_runtime"');
+    }
     Auth::guard('web')->setUser(User::findOrFail($userId));
-    $request = Request::create('/academic/offers/21/roster-snapshots', 'POST', server: [
+    $readOnly = $operationKey === 'during-suspension-read';
+    $request = Request::create($readOnly ? '/academic/offers/21/roster' : '/academic/offers/21/roster-snapshots', $readOnly ? 'GET' : 'POST', server: [
         'HTTP_ACCEPT' => 'application/json',
         'HTTP_IDEMPOTENCY_KEY' => $operationKey,
     ]);

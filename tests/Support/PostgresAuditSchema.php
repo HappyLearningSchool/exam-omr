@@ -52,6 +52,8 @@ final class PostgresAuditSchema
         $connection->statement('CREATE SCHEMA "'.$schema.'"');
         $onClose(static fn () => $connection->statement('DROP SCHEMA "'.$schema.'" CASCADE'));
         self::verify($schema);
+        $connection->unprepared('CREATE ROLE exam_omr_runtime NOLOGIN; CREATE ROLE exam_omr_admin NOLOGIN');
+        $onClose(static fn () => $connection->unprepared('DROP ROLE IF EXISTS exam_omr_runtime, exam_omr_admin'));
         if (Artisan::call('migrate', ['--force' => true]) !== 0) {
             throw new RuntimeException('Audit migrations failed.');
         }

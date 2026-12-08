@@ -25,6 +25,7 @@ Estas decisiones orientan el producto y autorizan su documentación. La aprobaci
 | DP-05 | Banco compartido gestionado por docentes autorizados sin aprobación central por publicación ordinaria. El contenido compartido permanece tras su salida. | Confirma autoría e historial. Permisos de retirada, archivo y custodia siguen pendientes. D-02. |
 | DP-06 | Android, escáner y carga web se prueban con Letter y A4. Tecnología acepta técnicamente el piloto. | Formatos y umbrales requieren pruebas y aceptación académica y operativa institucional. D-04, D-07, D-09 y D-10. |
 | DP-07 | Informes en la aplicación: individuales, por sección, por pregunta y comparación solo si son equivalentes. Exportaciones fuera del MVP. | Sustituye exportación condicionada como posible alcance inicial. D-08 y FR-027. |
+| DP-08 | Política de acceso aprobada. Cuentas locales administradas para docentes y administradores con dominio exacto `happylearningschool.net`. Sin cuentas para estudiantes, registro público, credenciales compartidas ni SSO en el MVP. | FR-029 y AI-01 a AI-04. La persona responsable del proyecto está propuesta para el primer nombramiento. Siguen pendientes su designación verificable, la comprobación de la cuenta y la ejecución custodial. |
 
 ## Reglas de esta ronda para revisión
 

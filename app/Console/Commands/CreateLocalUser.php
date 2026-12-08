@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\User;
+use App\Modules\InstitutionalAccess\InstitutionalEmail;
 use Illuminate\Console\Command;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Validator;
@@ -22,7 +23,7 @@ final class CreateLocalUser extends Command
         }
 
         $validator = Validator::make([
-            'email' => strtolower($this->argument('email')),
+            'email' => InstitutionalEmail::normalize($this->argument('email')),
             'name' => $this->argument('name'),
             'password' => $this->secret('Contraseña', false),
             'password_confirmation' => $this->secret('Repite la contraseña', false),
@@ -32,7 +33,7 @@ final class CreateLocalUser extends Command
             'password' => 'required|string|min:12|confirmed',
         ]);
 
-        if ($validator->fails() || strlen((string) $validator->getData()['password']) > 72) {
+        if ($validator->fails() || ! InstitutionalEmail::allows($validator->getData()['email']) || strlen((string) $validator->getData()['password']) > 72) {
             $this->error('Verifica correo, nombre y contraseña. La contraseña debe coincidir, tener 12 caracteres como mínimo y ocupar hasta 72 bytes.');
 
             return self::FAILURE;
@@ -46,7 +47,7 @@ final class CreateLocalUser extends Command
             return self::FAILURE;
         }
 
-        $this->info('Cuenta local creada.');
+        $this->info('Cuenta local creada. El acceso queda pendiente de autorización institucional.');
 
         return self::SUCCESS;
     }
