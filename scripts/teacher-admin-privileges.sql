@@ -26,6 +26,5 @@ REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.teacher_links, public.teacher_
 REVOKE UPDATE (revoked_at, updated_at) ON public.teacher_links FROM exam_omr_runtime;
 REVOKE UPDATE (id) ON public.institutional_permission_grants FROM exam_omr_runtime;
 REVOKE ALL ON SEQUENCE public.teacher_links_id_seq, public.teacher_link_audits_id_seq FROM exam_omr_runtime;
-REVOKE UPDATE ON public.users FROM PUBLIC, exam_omr_runtime, exam_omr_admin;
-REVOKE UPDATE (password, updated_at, remember_token) ON public.users FROM PUBLIC, exam_omr_runtime, exam_omr_admin;
+\ir user-credential-policy.sql
 COMMIT;

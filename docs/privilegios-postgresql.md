@@ -75,7 +75,8 @@ Aplica este bloque una vez que existan todas las tablas, conectado como custodio
 BEGIN;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.sessions, public.cache, public.cache_locks,
     public.jobs, public.job_batches, public.failed_jobs TO exam_omr_runtime;
-GRANT SELECT, INSERT ON public.users TO exam_omr_runtime;
+GRANT SELECT ON public.users TO exam_omr_runtime;
+GRANT INSERT (name, email, password, created_at, updated_at) ON public.users TO exam_omr_runtime;
 GRANT SELECT ON public.institutions, public.institutional_permission_grants, public.teacher_links TO exam_omr_runtime;
 GRANT SELECT, INSERT ON public.roster_snapshots,
     public.roster_snapshot_entries TO exam_omr_runtime;
@@ -93,7 +94,7 @@ Al transferir cada tabla también se transfieren sus secuencias vinculadas por p
 
 Para aplicar las restricciones pendientes en la base de desarrollo, sigue el [procedimiento de aplicación y reversión para el custodio](aplicacion-privilegios-docentes.md).
 
-El esquema debe incluir las dos funciones de bloqueo. El custodio ejecuta [teacher-admin-role.sql](../scripts/teacher-admin-role.sql) conectado por TCP dentro del contenedor local a `exam_omr`. Si el rol ya existe, el script verifica sus atributos y membresías sin cambiar su contraseña. Si es nuevo, el custodio establece la contraseña con `\password exam_omr_admin`. Con las tablas disponibles, ejecuta [teacher-admin-privileges.sql](../scripts/teacher-admin-privileges.sql). Este segundo archivo se puede repetir en `exam_omr` o `exam_omr_restore`. Revoca primero el acceso a las funciones para `PUBLIC` y ambos roles antes de conceder a cada rol solo su función.
+El esquema debe incluir las dos funciones de bloqueo. El custodio ejecuta [teacher-admin-role.sql](../scripts/teacher-admin-role.sql) conectado por TCP usando `-h 127.0.0.1` (no `localhost`, que puede resolver a `::1`, ni omitiendo `-h`) dentro del contenedor local a `exam_omr`. Si el rol ya existe, el script verifica sus atributos y membresías sin cambiar su contraseña. Si es nuevo, el custodio establece la contraseña con `\password exam_omr_admin`. Con las tablas disponibles, ejecuta [teacher-admin-privileges.sql](../scripts/teacher-admin-privileges.sql), manteniendo [user-credential-policy.sql](../scripts/user-credential-policy.sql) junto a él en `scripts/` (porque lo incluye mediante `\ir`). Este segundo archivo se puede repetir en `exam_omr` o `exam_omr_restore`. Revoca primero el acceso a las funciones para `PUBLIC` y ambos roles antes de conceder a cada rol solo su función.
 
 Las dos funciones PostgreSQL de la migración conservan el bloqueo de fila con un propietario controlado, nombres de tablas calificados y `search_path` fijo. Runtime solo puede bloquear un vínculo vigente y el CLI solo puede bloquear la concesión que verifica. Ninguna función escribe datos. El custodio conserva la administración de concesiones.
 
