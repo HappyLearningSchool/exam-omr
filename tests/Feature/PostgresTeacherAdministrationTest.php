@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
+use Tests\Support\PostgresAuditSchema;
 use Tests\TestCase;
 
 final class PostgresTeacherAdministrationTest extends TestCase
@@ -50,17 +51,15 @@ final class PostgresTeacherAdministrationTest extends TestCase
                 CREATE TABLE sessions (id text PRIMARY KEY, user_id bigint);
                 CREATE TABLE password_reset_tokens (email text PRIMARY KEY);
                 GRANT USAGE ON SCHEMA {$schema} TO exam_omr_runtime, exam_omr_admin;
-                GRANT SELECT, UPDATE ON users TO exam_omr_runtime;
-                GRANT SELECT ON users TO exam_omr_admin;
+                GRANT SELECT, INSERT, UPDATE ON users TO exam_omr_runtime;
+                GRANT SELECT, INSERT ON users TO exam_omr_admin;
                 GRANT UPDATE (password) ON users TO exam_omr_admin;
             ");
             $this->assertPublicExecute($db, $schema, true);
             $policy = file_get_contents(base_path('scripts/teacher-admin-privileges.sql'));
             preg_match('/REVOKE ALL ON FUNCTION .*?(?=REVOKE INSERT)/s', $policy, $functions);
-            preg_match_all('/^REVOKE UPDATE[^\n]* ON public\.users[^\n]*;$/m', $policy, $passwordPolicy);
             $this->assertNotEmpty($functions);
-            $this->assertCount(2, $passwordPolicy[0]);
-            $restoredPolicy = str_replace('public.', $schema.'.', $functions[0].implode("\n", $passwordPolicy[0]));
+            $restoredPolicy = str_replace('public.', $schema.'.', $functions[0])."\n".$this->credentialPolicyForSchema($schema);
             $db->unprepared($restoredPolicy);
             $db->unprepared($restoredPolicy);
             $this->assertPublicExecute($db, $schema, false);
@@ -68,6 +67,12 @@ final class PostgresTeacherAdministrationTest extends TestCase
             $this->assertFalse($db->scalar('select has_function_privilege(?, ?, ?)', ['exam_omr_runtime', "$schema.lock_teacher_link_grant(bigint,bigint,text)", 'EXECUTE']));
             $this->assertTrue($db->scalar('select has_function_privilege(?, ?, ?)', ['exam_omr_runtime', "$schema.lock_active_teacher_link(bigint,bigint)", 'EXECUTE']));
             $this->assertFalse($db->scalar('select has_function_privilege(?, ?, ?)', ['exam_omr_admin', "$schema.lock_active_teacher_link(bigint,bigint)", 'EXECUTE']));
+            $this->assertUsersPolicyMatrix($db, $schema, ['id', 'name', 'email', 'email_verified_at', 'password', 'remember_token', 'created_at', 'updated_at']);
+
+            $db->statement('SET LOCAL ROLE exam_omr_runtime');
+            $this->assertRuntimeInsertBehavior($db, $schema);
+            $db->statement('RESET ROLE');
+
             $institution = $db->table('institutions')->insertGetId([
                 'code' => 'teacher_acl_fixture', 'name' => 'Fixture',
             ]);
@@ -143,6 +148,258 @@ final class PostgresTeacherAdministrationTest extends TestCase
         }
     }
 
+    public function test_user_credential_policy_enforces_insert_and_update_privileges_on_disposable_postgres(): void
+    {
+        $url = getenv('OMR_PG_AUDIT_URL');
+        if (! $url) {
+            $this->markTestSkipped('Requires OMR_PG_AUDIT_URL for a disposable PostgreSQL database.');
+        }
+
+        $schema = PostgresAuditSchema::open($url, $this->beforeApplicationDestroyed(...));
+        $db = DB::connection();
+        $policySql = $this->credentialPolicyForSchema($schema);
+        $verifySql = $this->credentialVerifyBlockForSchema($schema);
+        $rawPolicy = file_get_contents(base_path('scripts/user-credential-policy.sql'));
+
+        $db->beginTransaction();
+        try {
+            $this->ensureRoleExists($db, 'exam_omr_runtime');
+            $this->ensureRoleExists($db, 'exam_omr_admin');
+            $this->ensureRoleExists($db, 'exam_omr_migrator');
+
+            $db->unprepared("
+                ALTER TABLE {$schema}.users ADD COLUMN extra_privilege_col text;
+                ALTER TABLE {$schema}.users OWNER TO exam_omr_migrator;
+                GRANT USAGE ON SCHEMA {$schema} TO exam_omr_runtime, exam_omr_admin;
+                GRANT SELECT ON {$schema}.users TO exam_omr_runtime, exam_omr_admin;
+                GRANT USAGE ON SEQUENCE {$schema}.users_id_seq TO exam_omr_runtime;
+                GRANT INSERT, UPDATE, DELETE, TRUNCATE ON {$schema}.users TO PUBLIC, exam_omr_runtime, exam_omr_admin;
+                GRANT INSERT (id, email_verified_at, remember_token, extra_privilege_col)
+                    ON {$schema}.users TO PUBLIC, exam_omr_runtime, exam_omr_admin;
+                GRANT UPDATE (id, name, email, email_verified_at, password, remember_token, created_at, updated_at, extra_privilege_col)
+                    ON {$schema}.users TO PUBLIC, exam_omr_runtime, exam_omr_admin;
+            ");
+
+            // Guard rejects non-custodial database/user/host even if called directly.
+            $this->assertPolicyRejects($db, $rawPolicy, 'Conexión fuera del entorno local autorizado');
+
+            // Verify block reports residual effective privileges before policy application.
+            $this->assertPolicyRejects($db, $verifySql, 'Privilegios efectivos residuales');
+
+            // Preflight detects direct and transitive role memberships (including NOINHERIT).
+            $this->assertPolicyRejects(
+                $db,
+                "
+                CREATE ROLE {$schema}_grandparent NOLOGIN;
+                CREATE ROLE {$schema}_parent NOLOGIN;
+                GRANT UPDATE (password) ON {$schema}.users TO {$schema}_grandparent;
+                GRANT {$schema}_grandparent TO {$schema}_parent;
+                GRANT {$schema}_parent TO exam_omr_runtime WITH INHERIT FALSE;
+                {$policySql}
+                ",
+                "Membresías heredadas detectadas en runtime o admin: exam_omr_runtime -> {$schema}_parent -> {$schema}_grandparent",
+            );
+            $this->assertPolicyRejects(
+                $db,
+                "
+                CREATE ROLE {$schema}_admin_grandparent NOLOGIN;
+                CREATE ROLE {$schema}_admin_parent NOLOGIN;
+                GRANT {$schema}_admin_grandparent TO {$schema}_admin_parent;
+                GRANT {$schema}_admin_parent TO exam_omr_admin;
+                {$policySql}
+                ",
+                "Membresías heredadas detectadas en runtime o admin: exam_omr_admin -> {$schema}_admin_parent -> {$schema}_admin_grandparent",
+            );
+
+            // Preflight detects legacy remember_token values and leaves prior ACLs untouched on rollback.
+            $this->assertPolicyRejects(
+                $db,
+                "
+                INSERT INTO {$schema}.users (name, email, password, remember_token)
+                VALUES ('Legacy', 'legacy@example.test', 'hash', 'legacy-token');
+                {$policySql}
+                ",
+                'Existen tokens heredados',
+            );
+            $this->assertTrue($db->scalar('select has_column_privilege(?, ?, ?, ?)', ['exam_omr_runtime', "{$schema}.users", 'extra_privilege_col', 'INSERT']));
+
+            // Apply full policy repeatedly (idempotency) even when table owner is exam_omr_migrator.
+            $db->unprepared($policySql);
+            $db->unprepared($policySql);
+
+            $columns = ['id', 'name', 'email', 'email_verified_at', 'password', 'remember_token', 'created_at', 'updated_at', 'extra_privilege_col'];
+            $this->assertUsersPolicyMatrix($db, $schema, $columns);
+
+            // Runtime positive INSERT (5 authorized columns via CLI command and direct SQL) and negative INSERTs.
+            $db->statement('SET LOCAL ROLE exam_omr_runtime');
+            $this->assertRuntimeInsertBehavior($db, $schema, includeExtraColumn: true);
+            $this->artisan('exam-omr:create-user', [
+                'email' => 'cli-runtime@example.test',
+                'name' => 'CLI Runtime',
+            ])
+                ->expectsQuestion('Contraseña', 'secure-local-password')
+                ->expectsQuestion('Repite la contraseña', 'secure-local-password')
+                ->assertSuccessful();
+            $createdByCli = $db->table('users')->where('email', 'cli-runtime@example.test')->first();
+            $this->assertNotNull($createdByCli);
+            $this->assertTrue(Hash::check('secure-local-password', $createdByCli->password));
+            $this->assertNull($createdByCli->remember_token);
+            $this->assertNull($createdByCli->extra_privilege_col);
+
+            // Runtime negative UPDATE on all columns (M-1).
+            foreach ($columns as $column) {
+                $this->assertColumnUpdateDenied($db, $schema, $column);
+            }
+
+            // Admin cannot INSERT or UPDATE any column.
+            $db->statement('SET LOCAL ROLE exam_omr_admin');
+            $this->assertPrivilegeDenied($db, function () use ($db, $schema): void {
+                $db->statement(
+                    "INSERT INTO {$schema}.users (name, email, password, created_at, updated_at) VALUES ('Admin Try', 'admin-try@example.test', 'hash', NOW(), NOW())"
+                );
+            });
+            foreach ($columns as $column) {
+                $this->assertColumnUpdateDenied($db, $schema, $column);
+            }
+            $db->statement('RESET ROLE');
+        } finally {
+            $db->rollBack(0);
+        }
+    }
+
+    private function credentialPolicyForSchema(string $schema): string
+    {
+        $raw = file_get_contents(base_path('scripts/user-credential-policy.sql'));
+        $this->assertNotFalse($raw);
+
+        $stripped = preg_replace('/DO\s+\$guard\$.*?\$guard\$;\s*/s', '', $raw, 1, $count);
+        $this->assertSame(1, $count, 'Expected $guard$ block in user-credential-policy.sql');
+
+        return str_replace('public.', $schema.'.', $stripped);
+    }
+
+    private function credentialVerifyBlockForSchema(string $schema): string
+    {
+        $policy = $this->credentialPolicyForSchema($schema);
+        $matched = preg_match('/DO\s+\$verify\$.*?\$verify\$;/s', $policy, $matches);
+        $this->assertSame(1, $matched, 'Expected $verify$ block in user-credential-policy.sql');
+
+        return $matches[0];
+    }
+
+    private function ensureRoleExists(Connection $db, string $role): void
+    {
+        $exists = $db->scalar('select exists(select 1 from pg_roles where rolname = ?)', [$role]);
+        if (! $exists) {
+            $db->unprepared("CREATE ROLE {$role} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS");
+        }
+    }
+
+    /**
+     * @param  list<string>  $columns
+     */
+    private function assertUsersPolicyMatrix(Connection $db, string $schema, array $columns): void
+    {
+        $table = "{$schema}.users";
+        $allowedInsert = ['name', 'email', 'password', 'created_at', 'updated_at'];
+
+        $this->assertTrue($db->scalar('select has_table_privilege(?, ?, ?)', ['exam_omr_runtime', $table, 'SELECT']));
+        $this->assertTrue($db->scalar('select has_table_privilege(?, ?, ?)', ['exam_omr_admin', $table, 'SELECT']));
+        $this->assertFalse($db->scalar('select has_table_privilege(?, ?, ?)', ['exam_omr_runtime', $table, 'INSERT']));
+        $this->assertFalse($db->scalar('select has_table_privilege(?, ?, ?)', ['exam_omr_admin', $table, 'INSERT']));
+        $this->assertFalse($db->scalar('select has_any_column_privilege(?, ?, ?)', ['exam_omr_admin', $table, 'INSERT']));
+        $this->assertFalse($db->scalar('select has_any_column_privilege(?, ?, ?)', ['exam_omr_runtime', $table, 'UPDATE']));
+        $this->assertFalse($db->scalar('select has_any_column_privilege(?, ?, ?)', ['exam_omr_admin', $table, 'UPDATE']));
+
+        foreach ($columns as $column) {
+            $this->assertSame(
+                in_array($column, $allowedInsert, true),
+                (bool) $db->scalar('select has_column_privilege(?, ?, ?, ?)', ['exam_omr_runtime', $table, $column, 'INSERT']),
+                "Unexpected runtime INSERT privilege on {$column}",
+            );
+            $this->assertFalse(
+                (bool) $db->scalar('select has_column_privilege(?, ?, ?, ?)', ['exam_omr_admin', $table, $column, 'INSERT']),
+                "Unexpected admin INSERT privilege on {$column}",
+            );
+            $this->assertFalse(
+                (bool) $db->scalar('select has_column_privilege(?, ?, ?, ?)', ['exam_omr_runtime', $table, $column, 'UPDATE']),
+                "Unexpected runtime UPDATE privilege on {$column}",
+            );
+            $this->assertFalse(
+                (bool) $db->scalar('select has_column_privilege(?, ?, ?, ?)', ['exam_omr_admin', $table, $column, 'UPDATE']),
+                "Unexpected admin UPDATE privilege on {$column}",
+            );
+        }
+    }
+
+    private function assertRuntimeInsertBehavior(Connection $db, string $schema, bool $includeExtraColumn = false): void
+    {
+        $table = "{$schema}.users";
+        $email = 'runtime-sql-'.bin2hex(random_bytes(4)).'@example.test';
+        $db->statement(
+            "INSERT INTO {$table} (name, email, password, created_at, updated_at) VALUES (?, ?, ?, NOW(), NOW())",
+            ['Runtime SQL', $email, 'hashed-password'],
+        );
+        $this->assertSame('Runtime SQL', $db->table('users')->where('email', $email)->value('name'));
+
+        $this->assertPrivilegeDenied($db, function () use ($db, $table): void {
+            $db->statement(
+                "INSERT INTO {$table} (name, email, password, created_at, updated_at, remember_token) VALUES ('Bad', 'bad-token@example.test', 'hash', NOW(), NOW(), 'tok')",
+            );
+        });
+        $this->assertPrivilegeDenied($db, function () use ($db, $table): void {
+            $db->statement(
+                "INSERT INTO {$table} (name, email, password, created_at, updated_at, email_verified_at) VALUES ('Bad', 'bad-ver@example.test', 'hash', NOW(), NOW(), NOW())",
+            );
+        });
+        $this->assertPrivilegeDenied($db, function () use ($db, $table): void {
+            $db->statement(
+                "INSERT INTO {$table} (id, name, email, password, created_at, updated_at) VALUES (9999, 'Bad', 'bad-id@example.test', 'hash', NOW(), NOW())",
+            );
+        });
+        $this->assertPrivilegeDenied($db, function () use ($db, $table, $includeExtraColumn): void {
+            $extra = $includeExtraColumn ? ', NULL' : '';
+            $db->statement(
+                "INSERT INTO {$table} VALUES (DEFAULT, 'Bad', 'bad-all@example.test', NULL, 'hash', NULL, NOW(), NOW(){$extra})",
+            );
+        });
+
+        if ($includeExtraColumn) {
+            $this->assertPrivilegeDenied($db, function () use ($db, $table): void {
+                $db->statement(
+                    "INSERT INTO {$table} (name, email, password, created_at, updated_at, extra_privilege_col) VALUES ('Bad', 'bad-extra@example.test', 'hash', NOW(), NOW(), 'elevated')",
+                );
+            });
+        }
+    }
+
+    private function assertPolicyRejects(Connection $db, string $sql, string $expectedMessageFragment): void
+    {
+        try {
+            $db->transaction(fn () => $db->unprepared($sql));
+            $this->fail("Expected SQL policy to reject with: {$expectedMessageFragment}");
+        } catch (QueryException $error) {
+            $this->assertStringContainsString($expectedMessageFragment, $error->getMessage());
+        }
+    }
+
+    private function assertPrivilegeDenied(Connection $db, callable $operation): void
+    {
+        try {
+            $db->transaction($operation);
+            $this->fail('Expected PostgreSQL to deny unauthorized privilege.');
+        } catch (QueryException $error) {
+            $this->assertSame('42501', $error->errorInfo[0] ?? null);
+        }
+    }
+
+    private function assertColumnUpdateDenied(Connection $db, string $schema, string $column): void
+    {
+        $this->assertPrivilegeDenied($db, function () use ($db, $schema, $column): void {
+            $db->statement("UPDATE {$schema}.users SET \"{$column}\" = \"{$column}\" WHERE false");
+        });
+    }
+
     private function assertPublicExecute(Connection $db, string $schema, bool $allowed): void
     {
         $count = $db->scalar(
@@ -156,11 +413,6 @@ final class PostgresTeacherAdministrationTest extends TestCase
 
     private function assertPasswordUpdateDenied(Connection $db): void
     {
-        try {
-            $db->transaction(fn () => $db->statement('update users set password=password where false'));
-            $this->fail('A non-custodian role could update passwords.');
-        } catch (QueryException $error) {
-            $this->assertSame('42501', $error->errorInfo[0] ?? null);
-        }
+        $this->assertPrivilegeDenied($db, fn () => $db->statement('update users set password=password where false'));
     }
 }
