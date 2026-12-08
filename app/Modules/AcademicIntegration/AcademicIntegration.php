@@ -85,6 +85,12 @@ final class AcademicIntegration
             throw new CuadernoFailure('cuaderno_unconfigured', 503);
         }
         $institutionId = Institution::where('code', $code)->value('id');
+        if ($lock && DB::connection()->getDriverName() === 'pgsql') {
+            $id = DB::scalar('select lock_active_teacher_link(?, ?)', [$institutionId, $user->id]);
+
+            return ($id === null ? null : TeacherLink::find($id))
+                ?? throw new CuadernoFailure('teacher_link_required', 403);
+        }
         $link = TeacherLink::where('user_id', $user->id)->where('institution_id', $institutionId)
             ->whereNotNull('verified_at')->whereNull('revoked_at')
             ->when($lock, fn ($query) => $query->lockForUpdate())->first();

@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\User;
 use App\Modules\AcademicIntegration\RosterSnapshotEntry;
 use App\Modules\InstitutionalAccess\Institution;
+use App\Modules\InstitutionalAccess\TeacherAdminConnection;
 use App\Modules\InstitutionalAccess\TeacherLink;
 use App\Modules\InstitutionalAccess\TeacherLinkAdministration;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -73,6 +74,37 @@ final class AcademicIntegrationTest extends TestCase
         }
     }
 
+    public function test_current_and_legacy_password_hashes_authenticate_without_writes_and_logout_invalidates_access(): void
+    {
+        foreach ([4, 5] as $cost) {
+            $hash = password_hash('fixture-password', PASSWORD_BCRYPT, ['cost' => $cost]);
+            $user = User::factory()->create();
+            DB::table('users')->where('id', $user->id)->update(['password' => $hash]);
+
+            $this->postJson('/login', ['email' => $user->email, 'password' => 'fixture-password'])->assertNoContent();
+            $this->assertAuthenticatedAs($user);
+            $this->assertSame($hash, $user->fresh()->password);
+            $this->postJson('/logout')->assertNoContent();
+            $this->assertGuest();
+            $this->getJson('/academic/assignments')->assertUnauthorized();
+        }
+    }
+
+    public function test_local_account_provisioning_creates_a_usable_password_without_academic_access(): void
+    {
+        $email = 'provisioned@example.test';
+        $password = 'synthetic-password';
+
+        $this->artisan('exam-omr:create-user', ['email' => $email, 'name' => 'Fixture'])
+            ->expectsQuestion('Contraseña', $password)
+            ->expectsQuestion('Repite la contraseña', $password)
+            ->assertSuccessful();
+
+        $this->postJson('/login', ['email' => $email, 'password' => $password])->assertNoContent();
+        $this->getJson('/academic/assignments')->assertForbidden();
+        Http::assertNothingSent();
+    }
+
     public function test_missing_revoked_or_foreign_link_cannot_contact_cuaderno(): void
     {
         Http::fake([]);
@@ -89,6 +121,7 @@ final class AcademicIntegrationTest extends TestCase
 
     public function test_operator_cannot_reassign_a_verified_or_revoked_teacher_identity(): void
     {
+        $this->mock(TeacherAdminConnection::class)->shouldReceive('open')->andReturn(DB::connection());
         $institution = Institution::create(['code' => 'test', 'name' => 'Fixture']);
         $operator = User::factory()->create();
         DB::table('institutional_permission_grants')->insert([
@@ -136,7 +169,7 @@ final class AcademicIntegrationTest extends TestCase
         ]);
         foreach ([false, true] as $revoke) {
             try {
-                $service->change($operator, (string) $target->id, '7', $evidence, $revoke);
+                $service->change(DB::connection(), $operator, (string) $target->id, '7', $evidence, $revoke);
                 $this->fail('An ordinary user cannot administer links.');
             } catch (AuthorizationException) {
                 $this->assertDatabaseCount('teacher_link_audits', 0);
@@ -149,7 +182,7 @@ final class AcademicIntegrationTest extends TestCase
                 'approval_reference' => 'APPROVAL', 'granted_at' => now(),
             ]);
             try {
-                $service->change($actor, (string) $account->id, '7', $evidence, false);
+                $service->change(DB::connection(), $actor, (string) $account->id, '7', $evidence, false);
                 $this->fail('Wrong scope or self-link must be denied.');
             } catch (AuthorizationException) {
                 $this->assertDatabaseCount('teacher_links', 1);
@@ -168,14 +201,14 @@ final class AcademicIntegrationTest extends TestCase
             'approval_reference' => 'APPROVAL', 'granted_at' => now(),
         ]);
         $service = app(TeacherLinkAdministration::class);
-        $this->assertFalse($service->change($operator, (string) $target->id, '7', [], false));
+        $this->assertFalse($service->change($db, $operator, (string) $target->id, '7', [], false));
         $db->listen(static function (QueryExecuted $query): void {
             if (str_starts_with($query->sql, 'insert into "teacher_link_audits"')) {
                 throw new \RuntimeException('Audit write failed');
             }
         });
         try {
-            $service->change($operator, (string) $target->id, '7',
+            $service->change($db, $operator, (string) $target->id, '7',
                 ['official_record_reference' => 'REG', 'school_confirmation_reference' => 'CONF', 'reason' => 'Motivo'], false);
             $this->fail('Expected the audit failure.');
         } catch (\RuntimeException $failure) {

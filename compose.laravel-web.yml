@@ -1,0 +1,44 @@
+name: exam-omr-web
+
+services:
+  web:
+    image: exam-omr-laravel:local
+    build: .
+    command: ["web"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      APP_ENV: local
+      APP_DEBUG: "false"
+      APP_URL: http://127.0.0.1:8000
+      LOG_CHANNEL: stderr
+      DB_CONNECTION: pgsql
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_DATABASE: exam_omr
+      DB_USERNAME: exam_omr_runtime
+      CUADERNO_API_URL: https://cuadernonota-dmif.onrender.com/api
+      CUADERNO_INSTITUTION_CODE: colegio_principal
+    secrets:
+      - laravel_app_key
+      - pgsql_runtime_password
+      - cuaderno_omr_token
+    networks: [postgres_existing]
+
+secrets:
+  laravel_app_key:
+    file: ${OMR_WEB_APP_KEY_FILE:?Set OMR_WEB_APP_KEY_FILE}
+  pgsql_runtime_password:
+    file: ${OMR_WEB_RUNTIME_PASSWORD_FILE:?Set OMR_WEB_RUNTIME_PASSWORD_FILE}
+  cuaderno_omr_token:
+    file: ${OMR_WEB_CUADERNO_TOKEN_FILE:?Set OMR_WEB_CUADERNO_TOKEN_FILE}
+
+networks:
+  postgres_existing:
+    external: true
+    name: exam-omr-dev_default
