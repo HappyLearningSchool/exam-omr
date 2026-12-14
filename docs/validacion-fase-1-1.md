@@ -40,7 +40,15 @@ Los registros del servidor PostgreSQL pueden contener valores de claves cuando f
 
 ## Ensayo PostgreSQL seguro
 
-Usa una instancia de ensayo exclusivamente local con la base y el usuario `exam_omr_audit`. El arnés verifica el controlador PDO y crea un esquema aleatorio `omr_audit_...` para cada prueba. Ejecuta todas las migraciones desde cero en ese esquema y lo elimina al terminar. La URL se pasa solo mediante la variable de entorno del proceso `OMR_PG_AUDIT_URL`. Si se omite, la suite de integración usa SQLite y omite explícitamente la prueba de concurrencia PostgreSQL.
+Usa una instancia de ensayo exclusivamente local y desechable con la base y el usuario `exam_omr_audit`. El arnés verifica el controlador PDO, crea un esquema aleatorio `omr_audit_...` para cada prueba y lo elimina al terminar. Ejecuta todas las migraciones desde cero en ese esquema. La URL se pasa solo mediante la variable de entorno del proceso `OMR_PG_AUDIT_URL`. Si se omite, la suite de integración usa SQLite y omite explícitamente la prueba de concurrencia PostgreSQL.
+
+Los roles globales fijos `exam_omr_runtime` y `exam_omr_admin` pertenecen al clúster, no al esquema. El arnés los asegura de forma idempotente al abrir la prueba, conserva sus nombres reales y no los elimina por prueba. Cada esquema aleatorio se elimina al finalizar su prueba.
+
+Condiciones operativas:
+- Cada ejecución de pruebas PostgreSQL debe usar un clúster desechable fresco y destruirlo al finalizar.
+- No ejecutes simultáneamente distintas suites ni procesos PHPUnit contra el mismo clúster.
+- No reutilices un clúster cuyos roles o ACL hayan sido modificados previamente.
+- La preparación idempotente de roles está garantizada para ejecución secuencial, no para inicializaciones concurrentes sobre el mismo clúster.
 
 Con Docker Desktop operativo, desde la raíz del repositorio ejecuta en PowerShell:
 

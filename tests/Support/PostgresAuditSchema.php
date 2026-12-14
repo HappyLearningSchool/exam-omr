@@ -2,6 +2,7 @@
 
 namespace Tests\Support;
 
+use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -50,14 +51,38 @@ final class PostgresAuditSchema
         self::configure($url, $schema);
         $connection = DB::connection();
         $connection->statement('CREATE SCHEMA "'.$schema.'"');
-        $onClose(static fn () => $connection->statement('DROP SCHEMA "'.$schema.'" CASCADE'));
+        $onClose(static fn () => $connection->statement('DROP SCHEMA IF EXISTS "'.$schema.'" CASCADE'));
         self::verify($schema);
-        $connection->unprepared('CREATE ROLE exam_omr_runtime NOLOGIN; CREATE ROLE exam_omr_admin NOLOGIN');
-        $onClose(static fn () => $connection->unprepared('DROP ROLE IF EXISTS exam_omr_runtime, exam_omr_admin'));
+        self::ensureRoles($connection);
         if (Artisan::call('migrate', ['--force' => true]) !== 0) {
             throw new RuntimeException('Audit migrations failed.');
         }
 
         return $schema;
+    }
+
+    /**
+     * Cluster-global roles are fixed by security policy and must not be dropped per test.
+     * They are ensured once on a fresh disposable cluster and left for the cluster lifecycle.
+     */
+    public static function ensureRoles(Connection $connection): void
+    {
+        $roles = $connection->select(
+            "select rolname, rolsuper, rolcreatedb, rolcreaterole, rolcanlogin, rolreplication, rolbypassrls
+             from pg_roles where rolname in ('exam_omr_runtime', 'exam_omr_admin') order by rolname"
+        );
+        $found = [];
+        foreach ($roles as $role) {
+            $found[] = $role->rolname;
+            if ($role->rolsuper || $role->rolcreatedb || $role->rolcreaterole || $role->rolcanlogin || $role->rolreplication || $role->rolbypassrls) {
+                throw new RuntimeException('Existing PostgreSQL role is not compatible with the disposable audit environment: '.$role->rolname);
+            }
+        }
+
+        foreach (['exam_omr_admin', 'exam_omr_runtime'] as $role) {
+            if (! in_array($role, $found, true)) {
+                $connection->unprepared("CREATE ROLE {$role} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS");
+            }
+        }
     }
 }
