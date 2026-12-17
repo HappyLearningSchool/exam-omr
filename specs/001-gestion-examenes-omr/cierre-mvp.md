@@ -1,7 +1,8 @@
 # Cierre funcional del MVP de exam-omr
 
 **Fecha de revisión:** 2026-12-01\
-**Estado:** Propuesta para aprobación institucional. La especificación sigue en borrador.
+**Actualización:** 2026-12-15. DP-09 redefine el alcance inicial: el examen se crea directamente y el banco privado se alimenta solo con «Guardar en mi banco». La compartición institucional descrita por DP-05 queda fuera del alcance inicial y se registra como resolución A-06. El contenido anterior se conserva como antecedente. \
+**Estado:** Especificación completa aprobada institucionalmente (GOV-01, 2026-12-15; Federico Esteve, Encargado de TI; evidencia: confirmación comunicada). A-06 y D-01 a D-10 quedaron registradas por Jheinel Brown (responsable del proyecto/técnico según decisión, 15/12/2026) con evidencia por decisión; el cierre funcional/MVP no queda completamente aprobado porque faltan validaciones/evidencias institucionales o técnicas pendientes indicadas en cada decisión. Ver [GOV-01](../../docs/gov-01-aprobacion-institucional.md).
 
 Este documento reúne las decisiones necesarias para aprobar el perímetro del MVP. Complementa la [especificación](spec.md), el [registro D-01 a D-10](decisiones-pendientes.md) y la [lista de calidad](checklists/requirements.md). La [Constitución v1.0.0](../../.specify/memory/constitution.md) sigue vigente.
 
@@ -31,7 +32,9 @@ Las categorías expresan la recomendación de alcance. Las condiciones de una fu
 
 | Función | Categoría | Condición o motivo |
 |---|---|---|
-| Banco personal y compartido, con preguntas y colecciones | Incluido y necesario | El banco compartido requiere permisos por recurso, publicación y retirada aprobados. La instantánea preserva la reproducción tras retirar una pregunta. D-02, FR-001 a FR-009. |
+| Creación directa de exámenes con preguntas nuevas | Incluido y necesario | El docente comienza con asignatura y curso, sin exigir un banco previo. Agrega preguntas nuevas en el editor, fija orden, puntos y reglas, y congela una instantánea por pregunta. FR-007 a FR-009 y FR-030. |
+| Banco privado de construcción progresiva | Incluido y necesario, con banco vacío válido | Solo se guarda una pregunta cuando el docente activa individualmente «Guardar en mi banco». Las preguntas guardadas conservan propiedad, clasificación, revisiones e instantáneas; el docente puede buscarlas y filtrarlas sin compartirlas. DP-09, FR-001, FR-003, FR-004, FR-009 y FR-030. |
+| Banco compartido, publicación y colecciones | Fuera del alcance inicial; resolución A-06 | DP-05 y las fichas B-01 a B-03 describen la compartición institucional, pero DP-09 la deja fuera del MVP inicial. A-06 difiere su implementación a una posible fase posterior. |
 | Una variante fija por versión | Incluido y necesario | Decisión del propietario. Permite emitir y reproducir un mapa único sin aleatorización. D-03, EVX-04 a EVX-07. |
 | Cuadernillo, hojas personalizadas, reimpresión y reposición ordinaria | Incluido y necesario | Reimprimir conserva identidad y QR. Reponer antes de oficializar usa otro QR e invalida el anterior según ID-02 e ID-03. FR-010 a FR-012. |
 | Padrón de Cuaderno de Notas en solo lectura | Incluido y necesario | Requiere verificar el acceso, identificadores, matrícula activa y asignaciones. Laravel media la integración. La contingencia sigue pendiente. FR-028. |
@@ -47,7 +50,7 @@ Las categorías expresan la recomendación de alcance. Las condiciones de una fu
 | Analítica avanzada, variantes múltiples y aleatorización | Diferido sin impedir el funcionamiento básico | Informes descriptivos y variante fija cubren el circuito propuesto. D-03 y D-08. |
 | Gestión académica completa en exam-omr y escritura en Cuaderno de Notas | Fuera del MVP | Cuaderno de Notas conserva el padrón. Las notas definitivas se transcriben manualmente. DP-01. |
 
-**Dependencias comprobadas documentalmente.** La variante fija cubre emisión y OMR sin variantes múltiples. La consulta publicada y su auditoría pueden operar sin exportaciones ni avisos externos. La corrección puntual autorizada conserva el historial sin reabrir. La consulta autorizada de Cuaderno de Notas aporta el padrón. No hay contingencia aprobada. El flujo en línea depende de conectividad real. Si el piloto demuestra que es insuficiente, se revisa D-07 antes de aprobar el alcance operativo.
+**Dependencias comprobadas documentalmente.** El banco no es prerrequisito del examen: es un resultado optativo de su elaboración. La variante fija cubre emisión y OMR sin variantes múltiples. La consulta publicada y su auditoría pueden operar sin exportaciones ni avisos externos. La corrección puntual autorizada conserva el historial sin reabrir. La consulta autorizada de Cuaderno de Notas aporta el padrón. No hay contingencia aprobada. El flujo en línea depende de conectividad real. Si el piloto demuestra que es insuficiente, se revisa D-07 antes de aprobar el alcance operativo.
 
 La propuesta multisección vincula cada aplicación de sección a su oferta. La unidad de confirmación y publicación y la regla de equivalencia siguen pendientes de validación institucional conforme a D-03.
 
@@ -62,6 +65,7 @@ La propuesta multisección vincula cada aplicación de sección a su oferta. La 
 
 | Prueba | Resultado que debe quedar demostrado |
 |---|---|
+| Examen directo y guardado optativo | Un examen se crea con banco vacío; de dos preguntas nuevas, solo la marcada con «Guardar en mi banco» entra al banco privado. La opción está desactivada por defecto, se confirma al guardar y repetirla no duplica la pregunta. Editar o retirar la fuente no altera la instantánea del examen. FR-001, FR-007, FR-009, FR-030, BP-01, BP-08 y BP-10. |
 | Consulta académica y cambio de sección | Verificar matrícula activa, permiso y referencias. Repetir consulta o emisión no duplica participantes. Un traslado o código reutilizado no cambia hojas ni notas históricas. FR-028, EX-08 y SC-009. |
 | Emisión y reposición | Dos secciones asignadas del mismo curso reciben hojas vinculadas a la versión y variante correctas. Reimprimir conserva identidad. Una reposición válida tiene otro QR y el original tardío queda excluido sin bloquearla. FR-008, FR-010, FR-012, EVX-03 a EVX-10. |
 | Evaluación y confirmación | Resolver una evaluación mixta con rúbricas completas y evidencia elegible. Rechazar revisión obsoleta, hoja invalidada, conflicto activo, pregunta pendiente o disposición sin aprobar. Dos confirmaciones concurrentes dejan un solo resultado oficial por estudiante y aplicación. EV-03 a EV-07, EV-12, ID-10, SC-009. |
@@ -92,16 +96,19 @@ Antes de medir, seleccionar documentos reales autorizados o material equivalente
 | Captura o conectividad insuficientes | Medir por equipo y por entorno. Si el flujo en línea resulta insuficiente, revisar el alcance antes de operar. |
 | Excepciones que impiden confirmar o corregir | Mantener bloqueo y revisión. La falta de autoridad o política no se suple con orden de llegada, confianza OMR ni ceros por defecto. |
 | Custodia y recuperación insuficientes | La retención, los permisos, los respaldos y la capacidad disponible deben validarse antes de usar datos reales. |
+| Compartición prematura | A-06 difiere DP-05. En el MVP no se implementa la compartición, y las pruebas se limitan al banco privado y al guardado optativo. |
 
-## 8. Decisiones para aprobar la especificación
+## 8. Decisiones registradas y validaciones pendientes
 
 Registrar las respuestas, responsables, fechas y observaciones en el [formulario de revisión institucional](revision-aprobacion-institucional.md).
 
 - [ ] **D-01:** validar acceso de lectura a Cuaderno de Notas, estabilidad de claves, responsables de datos y contingencia.
-- [ ] **D-02 y D-03:** aprobar permisos mínimos del banco compartido, custodia, suficiencia de la variante fija y procedimiento de cotejo y cambios tras emisión.
+- [x] **A-06 (proyecto):** Jheinel Brown adoptó DP-09 para el MVP y difirió DP-05. FR-002 y BNK-03 quedan fuera del alcance inicial.
+- [ ] **D-03:** aprobar la suficiencia de la variante fija y el procedimiento de cotejo y cambios tras emisión.
+- [ ] **D-02:** documentar custodia y retención del banco privado. Verificar propiedad, guardado optativo, revisiones e instantáneas con datos sintéticos.
 - [ ] **D-05 y D-06:** aprobar las reglas ordinarias de participación, calificación, publicación y corrección puntual, y dejar expresamente identificadas las excepciones que permanecerán bloqueadas. Fijar escala, fórmula, precisión oficial y redondeo sin sustituirlos por valores de prueba.
 - [ ] **D-07 y D-08:** validar condiciones operativas del MVP en línea, registro manual individual, campos de los informes internos y custodia. Las exportaciones quedan fuera del MVP.
 - [ ] **D-04, D-09 y D-10:** aprobar el criterio de ejecución y quién acepta el piloto, el uso autorizado de sus documentos y las restricciones institucionales de custodia, conectividad y recuperación. Registrar como pendientes de evidencia el papel definitivo, los perfiles y los umbrales.
-- [ ] **Aprobación final:** incorporar las decisiones aplicables al registro y a la especificación y aprobar expresamente el borrador antes de ejecutar `$speckit-plan`.
+- [x] **Especificación completa:** aprobación institucional registrada en GOV-01. Las validaciones anteriores conservan su estado propio.
 
-**Recomendación.** El perímetro está suficientemente definido para **someterlo a aprobación institucional**. La especificación sigue pendiente de aprobación hasta cerrar las decisiones anteriores. Los resultados del piloto se requieren para aceptar la capacidad y calidad técnicas antes de operar con calificaciones reales.
+**Recomendación.** La especificación completa ya fue aprobada institucionalmente (GOV-01, 2026-12-15). A-06 quedó registrada: se difiere DP-05 para fase posterior y se adopta DP-09 para el MVP inicial (banco privado progresivo). D-01 a D-10 quedaron registradas con responsable/fecha/evidencia. Siguen pendientes validaciones/evidencias institucionales o técnicas indicadas por decisión (accesos/contingencia D-01, custodia D-02, pruebas D-04/D-10, formalizaciones institucionales de D-05/D-06/D-08/D-09/F-01 a F-04, etc.). Los resultados del piloto se requieren para aceptar la capacidad y calidad técnicas antes de operar con calificaciones reales.

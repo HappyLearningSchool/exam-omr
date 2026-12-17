@@ -1,10 +1,12 @@
 # Lista de calidad de la especificación general
 
 **Fecha** 2026-11-27\
+**Actualización** 2026-12-15: FR-030 incorpora el flujo examen-first y guardado optativo; DP-09 deja la compartición institucional fuera del alcance inicial y A-06 registra la contradicción con DP-05.\
+**Aprobación institucional** 2026-12-15 (GOV-01): Federico Esteve (Encargado de TI) aprobó la especificación completa de exam-omr (`spec.md` y documentos relacionados). Evidencia comunicada: confirmación de aprobación institucional comunicada por el responsable indicado. Esta aprobación no resuelve individualmente D-01 a D-10 ni A-06. Registro: [GOV-01](../../../docs/gov-01-aprobacion-institucional.md).\
 **Especificación** [exam-omr](../spec.md)
 
 - [x] Describe valor, actores, flujo, escenarios, entidades y resultados verificables.
-- [x] Los 28 requisitos funcionales tienen identificador y un criterio de aceptación documentado.
+- [x] Los 30 requisitos funcionales, FR-001 a FR-030, tienen identificador y un criterio de aceptación documentado.
 - [ ] Completar la aceptación parcial de adjuntos, validación por tipo de pregunta, avance en evaluación consecutiva y selección posterior a cambios de asignación. Rúbricas, reposición y revisión de excepciones cuentan con casos explícitos.
 - [x] La especificación enumera cinco tipos de pregunta. La cobertura de aceptación se detalla abajo. La trazabilidad completa al documento de traspaso sigue sin verificar.
 - [x] Las tecnologías se citan como restricciones constitucionales y las propuestas se documentan aparte.
@@ -15,7 +17,10 @@
 - [x] Se documentó un escenario integral desde la consulta del padrón hasta la corrección publicada (SC-009). Su ejecución requiere un producto y políticas de prueba.
 - [ ] Verificar en un entorno autorizado consulta Laravel–Cuaderno de Notas de solo lectura, matrícula activa, estabilidad de IDs, permisos y paginación. La contingencia sigue pendiente.
 - [ ] Probar flujo exclusivamente en línea, reintentos idempotentes y preservación de evidencia tras caída OMR, visibilidad solo al docente responsable y ausencia de exportación o escritura automática de notas.
-- [ ] Aprobar la especificación antes de pasar a planificación.
+- [x] Registrar A-06 (GOV-01, 2026-12-15): diferir DP-05 para fase posterior y adoptar DP-09 para MVP inicial. Responsable: Jheinel Brown (responsable del proyecto exam-omr). Evidencia: `docs/decision-diseno-banco-preguntas.md`, `spec.md`, DP-09. Registro de responsable del proyecto; no constituye aprobación institucional individual no documentada. FR-002 y BNK-03 permanecen fuera del MVP inicial.
+- [x] Registrar respuestas de D-01 a D-10 (GOV-01, 2026-12-15; Jheinel Brown, responsable del proyecto/técnico según decisión). Evidencia documental por decisión registrada. Quedan pendientes las validaciones técnicas/institucionales indicadas en cada ficha (no se declaran aprobaciones institucionales individuales no documentadas).
+- [ ] Completar GOV-01: cerrar las validaciones institucionales/técnicas pendientes indicadas en D-01 a D-10 y formalizar evidencias institucionales cuando corresponda.
+- [x] Aprobar la especificación completa, incluido FR-030, antes de pasar a planificación. Aprobación institucional registrada (GOV-01, 2026-12-15; Federico Esteve, Encargado de TI; evidencia comunicada).
 
 ## Cobertura documental de evaluación
 
